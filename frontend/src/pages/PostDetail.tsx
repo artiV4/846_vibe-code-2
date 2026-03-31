@@ -18,7 +18,21 @@ export default function PostDetail(){
   }
 
   async function doLike(){ if (!post) return; const r = await toggleLike(post.id); setLiked(!!r.liked); setPost({...post, likeCount: r.count}); }
-  async function submitReply(e:any){ e.preventDefault(); if (!replyText) return; const r = await createPost(replyText, post.id); setReplies(s=>[r, ...s]); setReplyText('') }
+  async function submitReply(e:any){
+    e.preventDefault()
+    if (!replyText) return
+    try {
+      const created = await createPost(replyText, post.id)
+      if (created?.id) {
+        const refreshed = await getPost(post.id)
+        setPost(refreshed.post)
+        setReplies(refreshed.replies || [])
+      }
+      setReplyText('')
+    } catch (err:any) {
+      console.error('reply failed', err)
+    }
+  }
 
   if (!post) return <div className="main-content page-box">Loading...</div>
   return (

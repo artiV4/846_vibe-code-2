@@ -4,6 +4,18 @@ const Database = require('better-sqlite3');
 const fs = require('fs');
 const cookieSession = require('cookie-session');
 const cors = require('cors');
+const logger = require('./logger');
+
+function wrapHandler(fn) {
+  return async (req, res, next) => {
+    try {
+      await fn(req, res, next);
+    } catch (err) {
+      logger.error({ err, method: req.method, url: req.originalUrl, body: req.body, userId: req.session?.userId }, 'Request processing error');
+      res.status(500).json({ error: 'internal server error' });
+    }
+  };
+}
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'vibe.db');
 
@@ -41,11 +53,12 @@ function requireAuth(req, res, next) {
 }
 
 app.get('/health', (req, res) => {
+  logger.debug('health check');
   res.json({ status: 'ok' });
 });
 
 // Register
-app.post('/register', (req, res) => {
+app.post('/register', wrapHandler((req, res) => {
   const { username, password, displayName } = req.body || {};
   if (!username || !password) return res.status(400).json({ error: 'username and password required' });
   if (username.length < 3 || password.length < 6) return res.status(400).json({ error: 'username/password too short' });
@@ -55,10 +68,10 @@ app.post('/register', (req, res) => {
   const user = dal.createUser({ username, passwordHash: pwdHash, displayName });
   req.session.userId = user.id;
   res.status(201).json({ id: user.id, username: user.username });
-});
+}));
 
 // Login
-app.post('/login', (req, res) => {
+app.post('/login', wrapHandler((req, res) => {
   const { username, password } = req.body || {};
   if (!username || !password) return res.status(400).json({ error: 'username and password required' });
   const user = dal.getUserByUsername(username);
@@ -66,18 +79,18 @@ app.post('/login', (req, res) => {
   if (!verifyPassword(password, user.passwordHash)) return res.status(401).json({ error: 'invalid credentials' });
   req.session.userId = user.id;
   res.json({ id: user.id, username: user.username });
-});
+}));
 
 // Logout
-app.post('/logout', (req, res) => {
+app.post('/logout', wrapHandler((req, res) => {
   req.session = null;
   res.json({ ok: true });
-});
+}));
 
 // Protected route example
-app.get('/me', requireAuth, (req, res) => {
+app.get('/me', requireAuth, wrapHandler((req, res) => {
   res.json({ id: req.user.id, username: req.user.username, displayName: req.user.displayName });
-});
+}));
 
 // Create post (or reply if parent_post_id provided)
 app.post('/posts', requireAuth, (req, res) => {
@@ -160,7 +173,12 @@ app.get('/users/:username', (req, res) => {
   res.json({ user: { id: user.id, username: user.username, displayName: user.displayName, bio: user.bio, profileImageUrl: user.profileImageUrl }, posts, next_cursor });
 });
 
+app.use((err, req, res, next) => {
+  logger.error({ err, method: req.method, url: req.originalUrl }, 'Unhandled middleware error');
+  res.status(500).json({ error: 'internal server error' });
+});
+
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-  console.log(`Server listening on http://localhost:${PORT}`);
+  logger.info({ port: PORT }, 'Server listening');
 });
